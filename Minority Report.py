@@ -64,7 +64,7 @@ def step(rectList, tips, grabbed):
         return None
     cursor = index_tip
     if grabbed is None:
-        # 겹친 상자 중 맨 위(나중에 그린 것) 하나만 잡는다 — 여러 상자가 한 덩어리로 붙지 않게
+        # 겹친 상자 중 맨 위(나중에 그린 것) 하나만 잡는다. 여러 상자가 한 덩어리로 붙지 않게
         for rect in reversed(rectList):
             if rect.contains(cursor):
                 grabbed = rect
@@ -103,7 +103,7 @@ def draw(img, rectList, grabbed=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="마이너리티 리포트 증강현실 — 손가락으로 상자 옮기기")
+    parser = argparse.ArgumentParser(description="마이너리티 리포트 증강현실: 손가락으로 상자 옮기기")
     parser.add_argument("--camera", type=int, default=0, help="카메라 번호 (기본 0)")
     parser.add_argument("--width", type=int, default=1400, help="카메라 가로 해상도 (기본 1400)")
     parser.add_argument("--height", type=int, default=1000, help="카메라 세로 해상도 (기본 1000)")
@@ -115,6 +115,7 @@ def main(argv=None):
     if not cap.isOpened():
         print(f"카메라 {args.camera}번을 열 수 없어요. 웹캠이 연결됐는지, 다른 프로그램이 쓰고 있지 않은지 확인하세요."
               " 다른 카메라는 --camera 1 처럼 번호를 바꿔 보세요.")
+        cap.release()
         return 1
     cap.set(3, args.width)
     cap.set(4, args.height)
@@ -128,6 +129,7 @@ def main(argv=None):
     window = "Minority Report"
     grabbed = None
     misses = 0
+    window_seen = False   # 창 상태를 알려 주지 않는 OpenCV(일부 macOS)에서는 X로 닫기 감지를 건너뛴다
     try:
         while True:
             success, img = cap.read()
@@ -146,7 +148,10 @@ def main(argv=None):
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
                 break
-            if cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
+            visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE)
+            if visible >= 1:
+                window_seen = True
+            elif window_seen:   # 창을 X로 닫음
                 break
     finally:
         cap.release()

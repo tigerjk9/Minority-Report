@@ -1,4 +1,4 @@
-"""카메라 없이 도는 시험: python -m unittest discover tests"""
+"""카메라 없이 도는 테스트: python -m unittest discover tests"""
 import importlib.util
 import pathlib
 import unittest
@@ -110,7 +110,7 @@ class Draw(unittest.TestCase):
 class MainLoop(unittest.TestCase):
     """가짜 카메라·가짜 손으로 main()을 끝까지 돌린다(창은 띄우지 않음)."""
 
-    def run_main(self, frames, keys, hands):
+    def run_main(self, frames, keys, hands, visible=()):
         from unittest import mock
         import cvzone.HandTrackingModule as htm
 
@@ -132,11 +132,12 @@ class MainLoop(unittest.TestCase):
 
         shown = []
         key_iter = iter(keys)
+        vis_iter = iter(visible)
         with mock.patch.object(mr.cv2, "VideoCapture", Cap), \
              mock.patch.object(htm, "HandDetector", Det), \
              mock.patch.object(mr.cv2, "imshow", lambda name, img: shown.append(img)), \
              mock.patch.object(mr.cv2, "waitKey", lambda ms: next(key_iter, -1)), \
-             mock.patch.object(mr.cv2, "getWindowProperty", lambda *a: 1), \
+             mock.patch.object(mr.cv2, "getWindowProperty", lambda *a: next(vis_iter, 1)), \
              mock.patch.object(mr.cv2, "destroyAllWindows", lambda: None):
             code = mr.main([])
         return code, shown, Cap.released
@@ -152,6 +153,17 @@ class MainLoop(unittest.TestCase):
     def test_camera_stops_sending_frames(self):
         code, shown, released = self.run_main([], [], [])
         self.assertEqual((code, released), (1, True))
+
+    def test_closing_window_with_x(self):
+        frame = np.full((720, 1280, 3), 80, np.uint8)
+        code, shown, released = self.run_main([frame] * 5, [], [], visible=[1, 1, 0])
+        self.assertEqual((code, len(shown), released), (0, 3, True))
+
+    def test_opencv_without_window_state_keeps_running(self):
+        # 일부 OpenCV는 창 상태를 -1로만 알려 준다. 그래도 첫 프레임에서 끝나면 안 된다.
+        frame = np.full((720, 1280, 3), 80, np.uint8)
+        code, shown, released = self.run_main([frame] * 4, [-1, -1, -1, 27], [], visible=[-1] * 4)
+        self.assertEqual((code, len(shown), released), (0, 4, True))
 
 
 if __name__ == "__main__":
