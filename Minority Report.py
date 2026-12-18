@@ -1,52 +1,82 @@
+"""마이너리티 리포트 증강현실: 웹캠 앞에서 검지와 중지를 붙이면 화면 속 상자를 잡아 옮길 수 있다.
+
+실행: python "Minority Report.py"   (끝내기: q 또는 Esc, 창 닫기)
+옵션: --camera 1 (다른 카메라), --width 1280 --height 720 (카메라 해상도)
+"""
+import argparse
+import math
+import sys
+
 import cv2
-from cvzone.HandTrackingModule import HandDetector
 import cvzone
 import numpy as np
 
-cap = cv2.VideoCapture(0)
-cap.set(3, 1400)
-cap.set(4, 1000)
-detector = HandDetector(detectionCon=0.8)
-colorR = 255, 0, 255
-
-cx, cy, w, h = 100, 100, 200, 200
+colorR = 255, 0, 255      # 상자 색 (BGR, 보라)
+colorGrab = 0, 200, 0     # 잡고 있는 상자 색 (초록)
+PINCH_PX = 30             # 검지 끝과 중지 끝이 이 거리(픽셀)보다 가까우면 '잡기'
 
 
 class DragRect():
-    def __init__(self, posCenter, size=[200,200]):
+    def __init__(self, posCenter, size=[200, 200]):
         self.posCenter = posCenter
         self.size = size
 
-    def update(self, cursor):
+    def contains(self, cursor):
         cx, cy = self.posCenter
         w, h = self.size
-
         # If the index finger tip is in the rectangle region
-        if cx - w // 2 < cursor[0] < cx + w // 2 and \
-                cy - h // 2 < cursor[1] < cy + h // 2:
-            self.posCenter = cursor
+        return cx - w // 2 < cursor[0] < cx + w // 2 and \
+            cy - h // 2 < cursor[1] < cy + h // 2
+
+    def update(self, cursor):
+        if self.contains(cursor):
+            self.posCenter = list(cursor)
 
 
-rectList = []
-for x in range(5):
-    rectList.append(DragRect([x*250+150,150]))
+def finger_tips(detector, img):
+    """검지 끝(8)과 중지 끝(12)의 (x, y)를 돌려준다. 손이 안 보이면 None.
 
-while True:
-    success, img = cap.read()
-    img = cv2.flip(img, 1)
-    img = detector.findHands(img)
-    lmList, _ = detector.findPosition(img)
+    cvzone 1.4 이하(findPosition)와 1.5 이상(findHands가 손 목록을 돌려줌)을 모두 받는다.
+    """
+    if hasattr(detector, "findPosition"):
+        img = detector.findHands(img)
+        lmList, _ = detector.findPosition(img)
+        points = lmList
+    else:
+        hands, img = detector.findHands(img, flipType=False)
+        points = hands[0]["lmList"] if hands else None
+    if not points:
+        return None, img
+    return (tuple(points[8][:2]), tuple(points[12][:2])), img
 
-    if lmList:
 
-        l, _, _ = detector.findDistance(8, 12, img, draw=False)
-        print(l)
-        if l < 30:
-            cursor = lmList[8]  # index finger tip landmark
-            # call the update here
-            for rect in rectList:
-                rect.update(cursor)
+def step(rectList, tips, grabbed):
+    """손가락 위치로 상자를 옮긴다. 잡고 있는 상자 하나만 따라오게 한다.
 
+    grabbed: 지금 잡고 있는 상자(DragRect) 또는 None. 새로 잡은 상자는 맨 위(목록 끝)로 올린다.
+    돌려주는 값: 다음 프레임의 grabbed.
+    """
+    if tips is None:
+        return None
+    index_tip, middle_tip = tips
+    pinching = math.dist(index_tip, middle_tip) < PINCH_PX
+    if not pinching:
+        return None
+    cursor = index_tip
+    if grabbed is None:
+        # 겹친 상자 중 맨 위(나중에 그린 것) 하나만 잡는다. 여러 상자가 한 덩어리로 붙지 않게
+        for rect in reversed(rectList):
+            if rect.contains(cursor):
+                grabbed = rect
+                rectList.remove(rect)
+                rectList.append(rect)
+                break
+    if grabbed is not None:
+        grabbed.posCenter = list(cursor)
+    return grabbed
+
+
+def draw(img, rectList, grabbed=None):
     ## Draw solid
     #for rect in rectList:
     #    cx, cy = rect.posCenter
@@ -60,15 +90,74 @@ while True:
     for rect in rectList:
         cx, cy = rect.posCenter
         w, h = rect.size
+        color = colorGrab if rect is grabbed else colorR
         cv2.rectangle(imgNew, (cx - w // 2, cy - h // 2),
-                      (cx + w // 2, cy + h // 2), colorR, cv2.FILLED)
+                      (cx + w // 2, cy + h // 2), color, cv2.FILLED)
         cvzone.cornerRect(imgNew, (cx - w // 2, cy - h // 2, w, h), 20, rt=0)
 
     out = img.copy()
     alpha = 0.5
     mask = imgNew.astype(bool)
     out[mask] = cv2.addWeighted(img, alpha, imgNew, 1 - alpha, 0)[mask]
+    return out
 
-    cv2.imshow("Image", out)
-    cv2.waitKey(1)
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="마이너리티 리포트 증강현실: 손가락으로 상자 옮기기")
+    parser.add_argument("--camera", type=int, default=0, help="카메라 번호 (기본 0)")
+    parser.add_argument("--width", type=int, default=1400, help="카메라 가로 해상도 (기본 1400)")
+    parser.add_argument("--height", type=int, default=1000, help="카메라 세로 해상도 (기본 1000)")
+    args = parser.parse_args(argv)
+
+    from cvzone.HandTrackingModule import HandDetector
+
+    cap = cv2.VideoCapture(args.camera)
+    if not cap.isOpened():
+        print(f"카메라 {args.camera}번을 열 수 없어요. 웹캠이 연결됐는지, 다른 프로그램이 쓰고 있지 않은지 확인하세요."
+              " 다른 카메라는 --camera 1 처럼 번호를 바꿔 보세요.")
+        cap.release()
+        return 1
+    cap.set(3, args.width)
+    cap.set(4, args.height)
+    detector = HandDetector(detectionCon=0.8)
+
+    rectList = []
+    for x in range(5):
+        rectList.append(DragRect([x * 250 + 150, 150]))
+
+    print("검지와 중지를 붙이면 상자를 잡아 옮길 수 있어요. 끝내려면 화면에서 q 또는 Esc를 누르세요.")
+    window = "Minority Report"
+    grabbed = None
+    misses = 0
+    window_seen = False   # 창 상태를 알려 주지 않는 OpenCV(일부 macOS)에서는 X로 닫기 감지를 건너뛴다
+    try:
+        while True:
+            success, img = cap.read()
+            if not success:
+                misses += 1
+                if misses > 30:
+                    print("카메라 화면을 받지 못하고 있어요. 연결을 확인하고 다시 실행하세요.")
+                    return 1
+                continue
+            misses = 0
+            img = cv2.flip(img, 1)
+            tips, img = finger_tips(detector, img)
+            grabbed = step(rectList, tips, grabbed)
+
+            cv2.imshow(window, draw(img, rectList, grabbed))
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), 27):
+                break
+            visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE)
+            if visible >= 1:
+                window_seen = True
+            elif window_seen:   # 창을 X로 닫음
+                break
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
