@@ -102,6 +102,14 @@ def draw(img, rectList, grabbed=None):
     return out
 
 
+def window_visible(window):
+    """창이 보이면 1 이상, 닫혔으면 0. 창이 이미 사라져 물을 수 없으면 None."""
+    try:
+        return cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE)
+    except cv2.error:       # OpenCV 5의 리눅스(Qt) 창은 닫힌 뒤에 물으면 오류를 낸다
+        return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="마이너리티 리포트 증강현실: 손가락으로 상자 옮기기")
     parser.add_argument("--camera", type=int, default=0, help="카메라 번호 (기본 0)")
@@ -148,7 +156,9 @@ def main(argv=None):
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):
                 break
-            visible = cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE)
+            visible = window_visible(window)
+            if visible is None:
+                break
             if visible >= 1:
                 window_seen = True
             elif window_seen:   # 창을 X로 닫음

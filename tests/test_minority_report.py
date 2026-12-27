@@ -133,11 +133,18 @@ class MainLoop(unittest.TestCase):
         shown = []
         key_iter = iter(keys)
         vis_iter = iter(visible)
+
+        def window_property(*a):
+            value = next(vis_iter, 1)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
         with mock.patch.object(mr.cv2, "VideoCapture", Cap), \
              mock.patch.object(htm, "HandDetector", Det), \
              mock.patch.object(mr.cv2, "imshow", lambda name, img: shown.append(img)), \
              mock.patch.object(mr.cv2, "waitKey", lambda ms: next(key_iter, -1)), \
-             mock.patch.object(mr.cv2, "getWindowProperty", lambda *a: next(vis_iter, 1)), \
+             mock.patch.object(mr.cv2, "getWindowProperty", window_property), \
              mock.patch.object(mr.cv2, "destroyAllWindows", lambda: None):
             code = mr.main([])
         return code, shown, Cap.released
@@ -158,6 +165,14 @@ class MainLoop(unittest.TestCase):
         frame = np.full((720, 1280, 3), 80, np.uint8)
         code, shown, released = self.run_main([frame] * 5, [], [], visible=[1, 1, 0])
         self.assertEqual((code, len(shown), released), (0, 3, True))
+
+    def test_closing_window_when_opencv_raises(self):
+        # OpenCV 5.1(리눅스 Qt)은 창이 닫힌 뒤 상태를 물으면 0 대신 cv2.error를 낸다
+        frame = np.full((720, 1280, 3), 80, np.uint8)
+        gone = mr.cv2.error("NULL guiReceiver (please create a window)")
+        for visible, count in (([1, 1, gone], 3), ([gone], 1)):
+            code, shown, released = self.run_main([frame] * 5, [], [], visible=visible)
+            self.assertEqual((code, len(shown), released), (0, count, True))
 
     def test_opencv_without_window_state_keeps_running(self):
         # 일부 OpenCV는 창 상태를 -1로만 알려 준다. 그래도 첫 프레임에서 끝나면 안 된다.
