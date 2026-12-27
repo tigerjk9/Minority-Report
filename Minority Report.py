@@ -5,7 +5,10 @@
 """
 import argparse
 import math
+import pathlib
 import sys
+import urllib.error
+import zipfile
 
 import cv2
 import cvzone
@@ -102,6 +105,38 @@ def draw(img, rectList, grabbed=None):
     return out
 
 
+def model_broken(path):
+    """손 인식 모델(zip 꼴)이 받다 만 것처럼 깨졌는가."""
+    try:
+        with zipfile.ZipFile(path) as model:
+            return model.testzip() is not None
+    except zipfile.BadZipFile:
+        return True
+
+
+def make_detector():
+    """손 인식기를 만든다. 모델 파일을 못 받았거나 깨졌으면 까닭을 알려 주고 None. 다른 오류는 그대로 낸다."""
+    from cvzone.HandTrackingModule import HandDetector
+
+    model = pathlib.Path(getattr(HandDetector, "MODEL_NAME", "hand_landmarker.task")).resolve()
+    had_model = model.exists()
+    try:
+        return HandDetector(detectionCon=0.8)
+    except Exception as error:
+        if not had_model and isinstance(error, (urllib.error.URLError, ConnectionError, TimeoutError)):
+            model.unlink(missing_ok=True)   # 받다 만 파일이 남으면 다음 실행도 실패한다
+            print("손 인식 모델 파일을 인터넷에서 받지 못했어요. 처음 한 번은 인터넷이 필요해요.\n"
+                  "인터넷 연결을 확인하고 다시 실행하세요. 한 번 받아 두면 다음부터는 인터넷 없이도 돼요.\n"
+                  f"  받을 곳: {model}\n  까닭: {error}")
+            return None
+        if model.exists() and model_broken(model):
+            print("손 인식 모델 파일이 깨져 있어요. 받는 도중에 끊긴 것 같아요.\n"
+                  "아래 파일을 지우고, 인터넷에 연결한 뒤 다시 실행하세요. 그러면 새로 받아요.\n"
+                  f"  지울 파일: {model}")
+            return None
+        raise
+
+
 def window_visible(window):
     """창이 보이면 1 이상, 닫혔으면 0. 창이 이미 사라져 물을 수 없으면 None."""
     try:
@@ -117,8 +152,6 @@ def main(argv=None):
     parser.add_argument("--height", type=int, default=1000, help="카메라 세로 해상도 (기본 1000)")
     args = parser.parse_args(argv)
 
-    from cvzone.HandTrackingModule import HandDetector
-
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
         print(f"카메라 {args.camera}번을 열 수 없어요. 웹캠이 연결됐는지, 다른 프로그램이 쓰고 있지 않은지 확인하세요."
@@ -127,7 +160,10 @@ def main(argv=None):
         return 1
     cap.set(3, args.width)
     cap.set(4, args.height)
-    detector = HandDetector(detectionCon=0.8)
+    detector = make_detector()
+    if detector is None:
+        cap.release()
+        return 1
 
     rectList = []
     for x in range(5):
