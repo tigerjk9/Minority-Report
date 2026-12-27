@@ -1,4 +1,5 @@
 opencv-python
-cvzone
+cvzone>=2.0
 mediapipe
 numpy
+pillow
